@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PvP 对局回放</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; background:#111; color:#ddd; margin:0; padding:12px; }
+  #wrap { display:flex; gap:16px; flex-wrap:wrap; }
+  canvas { background:#1a1a1a; border:1px solid #333; image-rendering:pixelated; }
+  #panel { min-width:280px; }
+  #ctrl { margin:12px 0; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  button, input[type=range] { font-size:14px; }
+  button { background:#2a2a2a; color:#eee; border:1px solid #444; border-radius:4px; padding:4px 10px; cursor:pointer; }
+  button:hover { background:#3a3a3a; }
+  .bar { display:flex; align-items:center; gap:6px; margin:2px 0; font-size:12px; }
+  .sw { width:10px; height:10px; display:inline-block; border-radius:2px; flex:0 0 auto; }
+  .nm { width:110px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .eb { height:8px; background:#333; flex:1; border-radius:3px; overflow:hidden; }
+  .ef { height:100%; background:#4caf50; }
+  .en { width:34px; text-align:right; }
+  #info { font-size:12px; color:#888; margin:6px 0; }
+  .dead .nm { color:#666; text-decoration:line-through; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div>
+    <canvas id="cv" width="480" height="480"></canvas>
+  </div>
+  <div id="panel">
+    <h3 style="margin:0 0 8px">PvP 对局回放</h3>
+    <div id="info">未加载</div>
+    <div id="ctrl">
+      <button id="btnPlay">▶ 播放</button>
+      <button id="btnStep">+1 回合</button>
+      <input type="range" id="slider" min="0" max="0" value="0" style="flex:1; min-width:160px;">
+      <span id="roundLabel">0</span>
+      <select id="speed">
+        <option value="400">慢</option>
+        <option value="150" selected>中</option>
+        <option value="60">快</option>
+        <option value="10">极快</option>
+      </select>
+    </div>
+    <div id="bars"></div>
+  </div>
+</div>
+
+<input type="file" id="file" style="display:none">
+<div style="margin-top:8px; font-size:13px; color:#888;">
+  拖入或点击 <button id="btnLoad" style="margin:0 4px">打开 game.trace</button> 加载回放文件（由 <code>arena.exe -trace game.trace</code> 生成）。
+</div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+let trace = null, frame = 0, playing = false, timer = null;
+
+const PALETTE = ['#e6194b','#3cb44b','#ffe119','#4363d8','#f58231','#911eb4','#46f0f0','#f032e6',
+                 '#bcf60c','#fabebe','#008080','#e6beff','#9a6324','#fffac8','#800000','#aaffc3'];
+
+function loadText(t) {
+  const lines = t.split('\n');
+  let li = 0;
+  const head = lines[li++].split(' ');            // T size nplayers
+  const size = +head[1], np = +head[2];
+  const walls = lines[li++].trim();
+  const names = lines[li++].trim().split('|');
+  const frames = [];                               // each: {round, players:[[x,y,e,alive]..], res:Map}
+  let cur = null;
+  for (; li < lines.length; li++) {
+    const ln = lines[li];
+    if (!ln.length) continue;
+    if (ln[0] === 'F') {
+      cur = { round: +ln.split(' ')[1], players: [], res: null };
+      frames.push(cur);
+    } else if (ln[0] === 'p') {
+      const a = ln.split(' ');                     // p seat x y e alive
+      cur.players[+a[1]] = [+a[2], +a[3], +a[4], +a[5]];
+    } else if (ln[0] === 'r') {
+      const m = new Map();
+      const parts = ln.slice(2).trim().split(' ');
+      for (const p of parts) {
+        const [i, q] = p.split(':');
+        m.set(+i, +q);
+      }
+      cur.res = m;
+    }
+  }
+  trace = { size, np, walls, names, frames };
+  document.getElementById('slider').max = frames.length - 1;
+  renderBars();
+  setFrame(0);
+  document.getElementById('info').textContent =
+    `地图 ${size}×${size} · ${names.length} 名玩家 · ${frames.length} 回合 · ${(new TextEncoder().encode(t).length/1024).toFixed(0)} KB`;
+}
+
+function renderBars() {
+  const el = document.getElementById('bars');
+  el.innerHTML = trace.names.map((n, i) =>
+    `<div class="bar"><span class="sw" style="background:${PALETTE[i%16]}"></span>` +
+    `<span class="nm">${n}</span><span class="eb"><span class="ef" style="width:0"></span></span>` +
+    `<span class="en">-</span></div>`).join('');
+}
+
+function setFrame(i) {
+  if (!trace) return;
+  frame = i;
+  const f = trace.frames[i];
+  document.getElementById('roundLabel').textContent = '回合 ' + f.round;
+  document.getElementById('slider').value = i;
+  draw(f);
+  updateBars(f);
+}
+
+function draw(f) {
+  const s = trace.size, cell = cv.width / s;
+  // walls
+  for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+    const idx = y * s + x;
+    if (trace.walls[idx] === '1') { ctx.fillStyle = '#000'; ctx.fillRect(x*cell, y*cell, cell+0.5, cell+0.5); }
+    else { ctx.fillStyle = '#141414'; ctx.fillRect(x*cell, y*cell, cell+0.5, cell+0.5); }
+  }
+  // resources (from nearest snapshot)
+  const f2 = f.res || nearestRes(f);
+  if (f2) for (const [idx, q] of f2) {
+    const x = idx % s, y = (idx / s) | 0;
+    const g = 60 + Math.min(190, q * 4);
+    ctx.fillStyle = `rgb(0,${g},0)`;
+    ctx.fillRect(x*cell, y*cell, cell+0.5, cell+0.5);
+  }
+  // players
+  for (let i = 0; i < f.players.length; i++) {
+    const p = f.players[i];
+    if (!p) continue;
+    const [x, y, e, alive] = p;
+    ctx.fillStyle = alive ? PALETTE[i%16] : '#555';
+    ctx.beginPath();
+    ctx.arc(x*cell + cell/2, y*cell + cell/2, cell*0.45, 0, 6.283);
+    ctx.fill();
+    if (!alive) { ctx.strokeStyle = '#111'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x*cell+1, y*cell+1); ctx.lineTo(x*cell+cell, y*cell+cell); ctx.stroke(); }
+  }
+}
+
+function nearestRes(f) {
+  for (let k = frame; k >= 0; k--) if (trace.frames[k].res) return trace.frames[k].res;
+  return null;
+}
+
+function updateBars(f) {
+  const rows = document.getElementById('bars').children;
+  for (let i = 0; i < rows.length; i++) {
+    const p = f.players[i];
+    const ef = rows[i].querySelector('.ef'), en = rows[i].querySelector('.en');
+    if (!p) { ef.style.width = '0%'; en.textContent = '?'; continue; }
+    const [, , e, alive] = p;
+    ef.style.width = Math.min(100, e / 5) + '%';
+    en.textContent = alive ? e : '死';
+    rows[i].classList.toggle('dead', !alive);
+  }
+}
+
+function play() {
+  playing = !playing;
+  document.getElementById('btnPlay').textContent = playing ? '⏸ 暂停' : '▶ 播放';
+  if (playing) {
+    const speed = +document.getElementById('speed').value;
+    timer = setInterval(() => {
+      if (frame + 1 < trace.frames.length) setFrame(frame + 1);
+      else { playing = false; clearInterval(timer); document.getElementById('btnPlay').textContent = '▶ 播放'; }
+    }, speed);
+  } else clearInterval(timer);
+}
+
+document.getElementById('btnPlay').onclick = play;
+document.getElementById('btnStep').onclick = () => setFrame(Math.min(frame + 1, trace.frames.length - 1));
+document.getElementById('slider').oninput = e => { clearInterval(timer); playing = false; document.getElementById('btnPlay').textContent = '▶ 播放'; setFrame(+e.target.value); };
+document.getElementById('btnLoad').onclick = () => document.getElementById('file').click();
+document.getElementById('file').onchange = e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const r = new FileReader();
+  r.onload = () => loadText(r.result);
+  r.readAsText(f);
+};
+
+// 内嵌回放（由 make_replay.py / run.ps1 生成 replay.html 时注入）：双击即看，无需选文件
+// 注意：不能用 "__TRACE_B64__" 做比较，否则占位符被替换后两边相等，分支永远不执行
+const EMBEDDED = "__TRACE_B64__";
+if (EMBEDDED && EMBEDDED.length > 64) {
+  try {
+    loadText(atob(EMBEDDED));
+    document.getElementById('info').textContent += ' · 已内嵌回放';
+  } catch (err) {
+    document.getElementById('info').textContent = '内嵌回放解码失败：' + err;
+  }
+}
+</script>
+</body>
+</html>

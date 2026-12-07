@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PvP Arena · 选择 bot 开跑</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+         background:#f5f7fa; color:#1f2328; margin:0; padding:24px; }
+  .wrap { max-width: 1040px; margin: 0 auto; }
+  h1 { font-size: 21px; margin: 0 0 4px; }
+  .sub { color:#6b7280; font-size:13px; margin-bottom:18px; }
+  .card { background:#fff; border:1px solid #e5e8ed; border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+  .card h2 { font-size:15px; margin:0 0 12px; color:#374151; }
+  .bots { display:grid; grid-template-columns: repeat(auto-fill, minmax(240px,1fr)); gap:4px 12px; }
+  label.bot { display:flex; align-items:center; gap:8px; padding:6px 8px; border-radius:6px; cursor:pointer; font-size:14px; }
+  label.bot:hover { background:#f3f6fa; }
+  label.bot code { color:#2f6feb; font-size:12.5px; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+  button { padding:8px 16px; border-radius:7px; border:1px solid #cfd6de; background:#fff; cursor:pointer; font-size:14px; }
+  button:hover { background:#f3f6fa; }
+  button.primary { background:#2f6feb; border-color:#2f6feb; color:#fff; font-weight:600; }
+  button.primary:hover { background:#2560d4; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  select, input[type=number] { padding:7px 9px; border-radius:7px; border:1px solid #cfd6de; font-size:14px; background:#fff; }
+  .muted { color:#6b7280; font-size:13px; }
+  pre { background:#0f172a; color:#d7f7d7; padding:14px; border-radius:9px; overflow:auto;
+        max-height:440px; font-family: Consolas, "Courier New", monospace; font-size:13px; line-height:1.5; margin:0; }
+  .stat { font-size:13px; color:#6b7280; margin-left:8px; }
+  .hint { font-size:12.5px; color:#9ca3af; margin-top:8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>PvP Arena · 选择 bot 开跑</h1>
+  <div class="sub">勾选参赛 bot，选择 2–16 人对局</div>
+
+  <div class="card">
+    <h2>参赛 bot</h2>
+    <div id="bots" class="bots"></div>
+    <div class="row" style="margin-top:14px;">
+      <button id="btnUpload">＋ 上传 .c 文件…</button>
+      <input type="file" id="filePick" accept=".c" multiple style="display:none">
+      <button id="btnReload">刷新列表</button>
+      <span class="muted" id="botCount"></span>
+    </div>
+    <div class="hint">上传的 .c 会存到 <code>work\bots\</code>；也可以直接把 bot 文件拷进那个文件夹再点「刷新列表」。</div>
+    <div class="hint" id="lineup" aria-live="polite"></div>
+  </div>
+
+  <div class="card">
+    <h2>对局设置</h2>
+    <div class="row">
+      <label>席位
+        <select id="players"><option value="">按所选 bot 人数</option></select>
+      </label>
+      <label>环境
+        <select id="profile">
+          <option value="-1">三种都跑</option>
+          <option value="0">充足 abundant</option>
+          <option value="1">有限 limited</option>
+          <option value="2">耗尽 exhaustible</option>
+        </select>
+      </label>
+      <label>图数 <input type="number" id="maps" value="3" min="1" max="30" style="width:70px"></label>
+      <label>种子 <input type="number" id="seed" value="1" style="width:90px"></label>
+      <label style="display:flex;gap:6px;align-items:center;">
+        <input type="checkbox" id="replay" checked> 生成回放
+      </label>
+    </div>
+    <div class="row" style="margin-top:14px;">
+      <button id="btnRun" class="primary">开始对战</button>
+      <button id="btnReplay" disabled>看回放</button>
+      <span class="stat" id="stat"></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>结果</h2>
+    <div id="out" style="font-size:14px;line-height:1.6">（还没有结果）</div>
+  </div>
+</div>
+
+<script>
+let allBots = [];
+let lastReplayOk = false;
+
+async function loadBots(keepChecked) {
+  const checked = new Set(keepChecked || []);
+  if (checked.size === 0) {
+    document.querySelectorAll('#bots input:checked').forEach(cb => checked.add(cb.value));
+  }
+  const r = await fetch('/api/bots');
+  allBots = await r.json();
+  const box = document.getElementById('bots');
+  box.innerHTML = '';
+  allBots.forEach((b, i) => {
+    const id = 'bot_' + i;
+    const lab = document.createElement('label');
+    lab.className = 'bot';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.value = b;
+    cb.id = id;
+    // 默认勾前 3 个
+    cb.checked = checked.size ? checked.has(b) : i < 3;
+    lab.appendChild(cb);
+    const code = document.createElement('code');
+    code.textContent = b;
+    lab.appendChild(code);
+    box.appendChild(lab);
+  });
+  document.getElementById('botCount').textContent = `共 ${allBots.length} 个可选`;
+  renderLineup();
+}
+
+function selectedBots() {
+  return Array.from(document.querySelectorAll('#bots input:checked')).map(cb => cb.value);
+}
+
+function seatCount(bots) {
+  return Number(document.getElementById('players').value || bots.length);
+}
+
+function lineupError(bots, seats) {
+  if (!bots.length) return '请先勾选至少一个 bot';
+  if (seats < 2 || seats > 16) return '请选择 2–16 个席位';
+  if (bots.length > seats) return '所选 bot 多于席位，请增加席位或减少 bot';
+  return '';
+}
+
+function renderLineup() {
+  const bots = selectedBots();
+  const seats = seatCount(bots);
+  const error = lineupError(bots, seats);
+  const counts = new Map();
+  if (!error) {
+    for (let seat = 0; seat < seats; seat++) {
+      const bot = bots[seat % bots.length];
+      counts.set(bot, (counts.get(bot) || 0) + 1);
+    }
+  }
+  document.getElementById('lineup').textContent = error ||
+    `每局 ${seats} 个席位 · ` + Array.from(counts, ([bot, count]) => `${bot.split('/').pop()} × ${count}`).join('，');
+}
+
+function escHtml(s) {
+  return String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+}
+
+function renderConsole(text) {
+  const out = document.getElementById('out');
+  const lines = text.split(/\r?\n/);
+  const find = kw => lines.findIndex(l => l.includes(kw));
+  let html = '';
+
+  /* ---- 1) 最终排名 ---- */
+  const fi = find('FINAL (official format)');
+  if (fi >= 0) {
+    const rows = [];
+    for (let j = fi + 1; j < lines.length; j++) {
+      const m = lines[j].match(/^\s+(\d+)\s+(\S+)\s+([\d.]+)\s+(?:[\d.]+%\s+[\d.]+%\s+)?(\d+)\s+(\d+)\s*$/);
+      if (m) rows.push(m.slice(1));
+      else if (rows.length) break;
+    }
+    if (rows.length) {
+      html += '<h3 style="margin:18px 0 8px;font-size:15px">最终排名</h3>';
+      html += '<table style="border-collapse:collapse;width:100%;font-size:14px">' +
+        '<tr style="background:#1d2330;color:#9aa5b8">' +
+        '<th style="padding:7px 10px;text-align:left">名次</th>' +
+        '<th style="padding:7px 10px;text-align:left">bot</th>' +
+        '<th style="padding:7px 10px;text-align:right">最终分</th>' +
+        '<th style="padding:7px 10px;text-align:right">地图</th>' +
+        '<th style="padding:7px 10px;text-align:right">总局数</th></tr>';
+      for (const r of rows) {
+        const medal = r[0] === '1' ? '#ffd700' : r[0] === '2' ? '#c9d1d9' : r[0] === '3' ? '#cd7f32' : '#7d8798';
+        html += '<tr style="border-top:1px solid #2a3142">' +
+          `<td style="padding:7px 10px;color:${medal};font-weight:700">${r[0]}</td>` +
+          `<td style="padding:7px 10px">${escHtml(r[1])}</td>` +
+          `<td style="padding:7px 10px;text-align:right;font-weight:700">${r[2]}</td>` +
+          `<td style="padding:7px 10px;text-align:right;color:#7d8798">${r[3]}</td>` +
+          `<td style="padding:7px 10px;text-align:right;color:#7d8798">${r[4]}</td></tr>`;
+      }
+      html += '</table>';
+    }
+  }
+
+  /* ---- 2) 单图分 ---- */
+  const si = find('single-map score');
+  if (si >= 0) {
+    let hi = -1;
+    for (let j = si; j < Math.min(si + 3, lines.length); j++)
+      if (lines[j] && lines[j].includes('map  env')) { hi = j; break; }
+    const names = hi >= 0 ? lines[hi].replace(/^\s*map\s+env\s*/, '').trim().split(/\s+/).filter(Boolean) : [];
+    const rows = [];
+    if (hi >= 0) {
+      for (let j = hi + 1; j < lines.length; j++) {
+        const m = lines[j].match(/^\s+(\d+)\s+(\S+)\s+(.*)$/);
+        if (!m) break;
+        rows.push({ map: m[1], env: m[2], vals: m[3].trim().split(/\s+/).filter(Boolean) });
+      }
+    }
+    if (rows.length) {
+      html += '<h3 style="margin:22px 0 8px;font-size:15px">单图分</h3>';
+      html += '<table style="border-collapse:collapse;width:100%;font-size:13px">' +
+        '<tr style="background:#1d2330;color:#9aa5b8">' +
+        '<th style="padding:6px 9px;text-align:left">图</th>' +
+        '<th style="padding:6px 9px;text-align:left">环境</th>';
+      for (const n of names) html += `<th style="padding:6px 9px;text-align:right">${escHtml(n)}</th>`;
+      html += '</tr>';
+      for (const r of rows) {
+        const envColor = r.env === 'abund' ? '#4ade80' : r.env === 'limit' ? '#fbbf24' : '#f87171';
+        html += '<tr style="border-top:1px solid #2a3142">' +
+          `<td style="padding:6px 9px;color:#7d8798">${r.map}</td>` +
+          `<td style="padding:6px 9px;color:${envColor}">${escHtml(r.env)}</td>`;
+        for (const v of r.vals) html += `<td style="padding:6px 9px;text-align:right">${escHtml(v)}</td>`;
+        html += '</tr>';
+      }
+      html += '</table>';
+    }
+  }
+
+  /* ---- 3) 原始输出 ---- */
+  html += '<details style="margin-top:18px"><summary style="cursor:pointer;color:#7d8798;font-size:13px">完整原始输出</summary>' +
+    `<pre style="margin-top:8px;white-space:pre-wrap;font-size:12px">${escHtml(text)}</pre></details>`;
+
+  out.innerHTML = html;
+}
+
+async function doRun() {
+  const bots = selectedBots();
+  const seats = seatCount(bots);
+  const error = lineupError(bots, seats);
+  if (error) { document.getElementById('stat').textContent = error; return; }
+  const p = document.getElementById('profile').value;
+  const m = document.getElementById('maps').value;
+  const s = document.getElementById('seed').value;
+  const rp = document.getElementById('replay').checked ? '1' : '0';
+  const out = document.getElementById('out');
+  const stat = document.getElementById('stat');
+  const btnRun = document.getElementById('btnRun');
+  const btnReplay = document.getElementById('btnReplay');
+
+  btnRun.disabled = true;
+  lastReplayOk = false;
+  btnReplay.disabled = true;
+  stat.textContent = `运行中…（${seats} 人对局）`;
+  out.textContent = '（编译中，请稍候）';
+
+  try {
+    const q = `/api/run?bots=${encodeURIComponent(bots.join(','))}&players=${seats}&p=${p}&m=${m}&s=${s}&replay=${rp}`;
+    const r = await fetch(q);
+    const text = await r.text();
+    const status = /^exit=(\d+)( replay=ok)?\r?\n/.exec(text);
+    if (!r.ok || !status || status[1] !== '0') {
+      out.textContent = text;
+      out.style.whiteSpace = 'pre-wrap';
+      stat.textContent = '对战失败';
+      return;
+    }
+    out.style.whiteSpace = '';
+    renderConsole(text);
+    lastReplayOk = Boolean(status[2]);
+    btnReplay.disabled = !lastReplayOk;
+    stat.textContent = lastReplayOk ? '完成，可以看回放' : '完成';
+  } catch (e) {
+    out.textContent = '请求失败：' + e;
+    stat.textContent = '失败';
+  } finally {
+    btnRun.disabled = false;
+  }
+}
+
+async function uploadFiles(files) {
+  const stat = document.getElementById('stat');
+  const want = [];
+  for (const f of files) {
+    stat.textContent = '上传中：' + f.name;
+    const r = await fetch('/api/upload?name=' + encodeURIComponent(f.name), { method: 'POST', body: f });
+    const j = await r.json().catch(() => ({}));
+    if (j.file) want.push(j.file);
+  }
+  await loadBots(new Set(want));
+  stat.textContent = `已上传 ${want.length} 个文件`;
+}
+
+document.getElementById('btnRun').onclick = doRun;
+document.getElementById('bots').onchange = renderLineup;
+const players = document.getElementById('players');
+for (let seats = 2; seats <= 16; seats++) {
+  const option = document.createElement('option');
+  option.value = String(seats);
+  option.textContent = `${seats} 人`;
+  players.appendChild(option);
+}
+players.onchange = renderLineup;
+document.getElementById('btnReplay').onclick = () => window.open('/replay.html', '_blank');
+document.getElementById('btnReload').onclick = () => loadBots();
+document.getElementById('btnUpload').onclick = () => document.getElementById('filePick').click();
+document.getElementById('filePick').onchange = (e) => {
+  if (e.target.files && e.target.files.length) uploadFiles(Array.from(e.target.files));
+  e.target.value = '';
+};
+
+loadBots();
+</script>
+</body>
+</html>

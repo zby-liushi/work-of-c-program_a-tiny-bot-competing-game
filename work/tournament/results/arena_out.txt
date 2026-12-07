@@ -1,0 +1,69 @@
+=== FINAL (official 15-map scoring) ===
+  rank  bot                          final  abundant  limited  exhaustible   games   dq
+     1  bot_qw2                        61.49     73.24    75.92        35.31     240    0
+     2  bot_hunyuan_A4                 61.04     72.86    74.84        35.42     240    0
+     3  bot_gpt                        60.51     72.74    73.03        35.75     240    0
+     4  bot_qw3                        60.43     72.77    73.19        35.33     240    0
+     5  bot_deepseek_v11               60.33     72.02    73.47        35.49     240    0
+     6  bot_deepseek_v13               59.80     72.26    71.50        35.65     240    0
+     7  bot_hunyuan_A1                 59.60     72.92    70.41        35.47     240    0
+     8  bot_deepseek_v14               59.29     72.08    70.62        35.16     240    0
+     9  bot_v11                        59.28     73.36    69.45        35.03     240    0
+    10  bot_qw1                        59.02     71.08    70.69        35.29     240    0
+    11  bot1qwfinal                    58.60     70.80    70.78        34.21     240    0
+    12  bot_hunyuan_A3                 58.57     71.27    69.28        35.16     240    0
+    13  bot_deepseek_v7                58.56     73.10    67.19        35.39     240    0
+    14  bot_deepseek_v10               58.56     71.88    68.46        35.35     240    0
+    15  bot_v6                         58.53     72.49    67.82        35.26     240    0
+    16  bot_deepseek_v9                58.52     72.94    67.50        35.11     240    0
+    17  bot_hunyuan_v9                 57.86     70.54    68.60        34.45     240    0
+    18  bot_deepseek_v12               57.81     72.17    65.79        35.48     240    0
+    19  bot_deepseek_v8                57.57     72.54    64.87        35.30     240    0
+    20  bot_hunyuan_A2                 57.55     72.18    65.18        35.27     240    0
+    21  botzanshizuiqiang              57.49     71.14    66.92        34.42     240    0
+    22  kimi_v1                        57.15     72.66    65.69        33.09     240    0
+    23  bot_qw4                        57.04     71.52    64.27        35.34     240    0
+    24  official_hybrid                53.89     71.94    55.24        34.48     240    0
+    25  bot4                           51.96     69.64    54.25        31.99     240    0
+    26  bot_good1                      51.44     70.48    50.10        33.73     240    0
+    27  bot_hybrid                     49.55     66.17    49.80        32.69     240    0
+    28  botyuanshi                     49.08     65.52    48.71        33.00     240    0
+    29  bot_deepseek2                  49.05     64.97    48.85        33.33     240    0
+    30  official_deepseek86            48.40     68.36    44.57        32.25     240    0
+    31  botdeepseek3                   45.25     62.36    40.25        33.15     240    0
+    32  starter                        14.49      4.07     7.02        32.37     240    0
+
+=== RESULT lines (machine readable) ===
+RESULT "bot_qw2" final=61.4929 ab=73.2443 li=75.9248 ex=35.3094 avgA=267109.1 avgS=683.5 games=240 dq=0
+RESULT "bot_hunyuan_A4" final=61.0416 ab=72.8607 li=74.8419 ex=35.4221 avgA=266673.9 avgS=685.2 games=240 dq=0
+RESULT "bot_gpt" final=60.5104 ab=72.7433 li=73.0342 ex=35.7538 avgA=262227.2 avgS=678.6 games=240 dq=0
+RESULT "bot_qw3" final=60.4295 ab=72.7669 li=73.1889 ex=35.3327 avgA=263040.3 avgS=677.0 games=240 dq=0
+RESULT "bot_deepseek_v11" final=60.3259 ab=72.0231 li=73.4663 ex=35.4884 avgA=261953.7 avgS=678.4 games=240 dq=0
+RESULT "bot_deepseek_v13" final=59.8003 ab=72.2553 li=71.4965 ex=35.6490 avgA=259463.5 avgS=672.2 games=240 dq=0
+RESULT "bot_hunyuan_A1" final=59.6011 ab=72.9209 li=70.4094 ex=35.4730 avgA=259271.7 avgS=679.2 games=240 dq=0
+RESULT "bot_deepseek_v14" final=59.2868 ab=72.0770 li=70.6213 ex=35.1620 avgA=258300.8 avgS=673.2 games=240 dq=0
+RESULT "bot_v11" final=59.2809 ab=73.3647 li=69.4514 ex=35.0266 avgA=256668.4 avgS=672.6 games=240 dq=0
+RESULT "bot_qw1" final=59.0202 ab=71.0763 li=70.6897 ex=35.2946 avgA=256240.3 avgS=666.9 games=240 dq=0
+RESULT "bot1qwfinal" final=58.5965 ab=70.7971 li=70.7812 ex=34.2112 avgA=259195.8 avgS=672.2 games=240 dq=0
+RESULT "bot_hunyuan_A3" final=58.5674 ab=71.2671 li=69.2794 ex=35.1558 avgA=253672.7 avgS=668.0 games=240 dq=0
+RESULT "bot_deepseek_v7" final=58.5611 ab=73.0996 li=67.1902 ex=35.3934 avgA=252274.6 avgS=664.3 games=240 dq=0
+RESULT "bot_deepseek_v10" final=58.5607 ab=71.8781 li=68.4577 ex=35.3461 avgA=254169.1 avgS=668.7 games=240 dq=0
+RESULT "bot_v6" final=58.5261 ab=72.4945 li=67.8210 ex=35.2629 avgA=251819.3 avgS=657.2 games=240 dq=0
+RESULT "bot_deepseek_v9" final=58.5158 ab=72.9382 li=67.5020 ex=35.1072 avgA=253494.1 avgS=656.8 games=240 dq=0
+RESULT "bot_hunyuan_v9" final=57.8638 ab=70.5438 li=68.5959 ex=34.4517 avgA=255195.8 avgS=674.9 games=240 dq=0
+RESULT "bot_deepseek_v12" final=57.8134 ab=72.1673 li=65.7892 ex=35.4839 avgA=250964.3 avgS=654.6 games=240 dq=0
+RESULT "bot_deepseek_v8" final=57.5677 ab=72.5350 li=64.8656 ex=35.3024 avgA=248950.1 avgS=652.7 games=240 dq=0
+RESULT "bot_hunyuan_A2" final=57.5461 ab=72.1814 li=65.1836 ex=35.2733 avgA=248668.1 avgS=657.1 games=240 dq=0
+RESULT "botzanshizuiqiang" final=57.4944 ab=71.1411 li=66.9242 ex=34.4177 avgA=253455.0 avgS=667.2 games=240 dq=0
+RESULT "kimi_v1" final=57.1461 ab=72.6593 li=65.6906 ex=33.0882 avgA=250543.8 avgS=648.3 games=240 dq=0
+RESULT "bot_qw4" final=57.0404 ab=71.5171 li=64.2653 ex=35.3389 avgA=246321.6 avgS=646.7 games=240 dq=0
+RESULT "official_hybrid" final=53.8903 ab=71.9446 li=55.2444 ex=34.4821 avgA=231867.8 avgS=620.4 games=240 dq=0
+RESULT "bot4" final=51.9595 ab=69.6353 li=54.2513 ex=31.9920 avgA=229434.7 avgS=610.0 games=240 dq=0
+RESULT "bot_good1" final=51.4355 ab=70.4824 li=50.0983 ex=33.7260 avgA=221362.2 avgS=604.6 games=240 dq=0
+RESULT "bot_hybrid" final=49.5543 ab=66.1719 li=49.7970 ex=32.6941 avgA=219272.6 avgS=592.9 games=240 dq=0
+RESULT "botyuanshi" final=49.0776 ab=65.5158 li=48.7122 ex=33.0046 avgA=215974.8 avgS=597.6 games=240 dq=0
+RESULT "bot_deepseek2" final=49.0508 ab=64.9659 li=48.8545 ex=33.3321 avgA=216490.4 avgS=601.1 games=240 dq=0
+RESULT "official_deepseek86" final=48.3954 ab=68.3603 li=44.5728 ex=32.2531 avgA=215205.3 avgS=553.3 games=240 dq=0
+RESULT "botdeepseek3" final=45.2533 ab=62.3642 li=40.2485 ex=33.1472 avgA=199292.5 avgS=557.7 games=240 dq=0
+RESULT "starter" final=14.4876 ab=4.0745 li=7.0186 ex=32.3696 avgA=5030.9 avgS=99.2 games=240 dq=0
+elapsed_sec=173.7
