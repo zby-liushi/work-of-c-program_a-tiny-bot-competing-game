@@ -1,4 +1,4 @@
-/* Independent resource-competition strategy, revision 4. Adaptive resource regimes, observation frontiers and competition sensing.
+/* Independent resource-competition strategy, revision 5. Adaptive resource regimes and two-resource route evaluation.
  * Bounded BFS, age-discounted resource memory, observed opponent motion,
  * risk-adjusted resource ranking, threat avoidance, and public broadcasts. */
 #include "bot_api.h"
@@ -420,6 +420,8 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
 
     {
         int best = -1, bestv = 0;
+        int count=0;
+        uint16_t nodes[C]; int32_t values[C]; int16_t effective[C];
         for (int kidx = 0; kidx < (NM <= 60 ? C : m->reached); ++kidx) {
             int idx = NM <= 60 ? kidx : m->queue[kidx];
             int d = m->dist[idx];
@@ -458,7 +460,33 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
             if (poor && eff<=d && E>=15) continue;
             if (surplus <= 0 && E >= EAGER_E) continue;
             int v = (int)(surplus * 1000 / (d + 1));
+            if (E<=460 && d<=12 && eff>0) {
+                nodes[count]=(uint16_t)idx; values[count]=v;
+                effective[count++]=(int16_t)eff;
+            }
             if (best < 0 || v > bestv) { bestv = v; best = idx; }
+        }
+        /* Compare greedy single-stop and two-stop expected net gain rates. */
+        if (count>=2 && bestv>0) {
+            int bs=bestv, maxd=E<60?5:8;
+            for(int i=0;i<count;i++) {
+                int k=nodes[i], d=m->dist[k], v=values[i];
+                if (v*3<bestv || v<=0) continue;
+                int follow=0;
+                for(int j=0;j<count;j++) {
+                    if(i==j)continue;
+                    int z=nodes[j];
+                    int dd=axis_distance(k%NM,z%NM)+axis_distance(k/NM,z/NM);
+                    if(dd>maxd || dd<1 || d+dd+2>MAX_ROUNDS-round)continue;
+                    /* Discount the second stop for uncertainty, and respect capacity. */
+                    int g=effective[i]+effective[j]*85/100;
+                    g=mini(g,500-E+2*(d+dd)+2);
+                    int next=1000*(g-2*(d+dd))/(d+dd+2);
+                    if(next>follow)follow=next;
+                }
+                int score=follow>v?follow:v;
+                if(score>bs){bs=score;best=k;}
+            }
         }
         if (best >= 0) {
             int dir = step_toward(m, best, x, y);
