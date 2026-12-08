@@ -1,5 +1,6 @@
-/* Resource competition bot: local observations only; public broadcasts only.
- * BFS navigation, energy-aware resource ranking, threat avoidance and per-game memory. */
+/* Independent resource-competition strategy, revision 3.
+ * Bounded BFS, age-discounted resource memory, observed opponent motion,
+ * risk-adjusted resource ranking, threat avoidance, and public broadcasts. */
 #include "bot_api.h"
 #include <stdlib.h>
 #include <string.h>
@@ -21,9 +22,6 @@ _Static_assert(C <= 65535, "map must fit in queue");
 #endif
 #ifndef EAGER_E
 #define EAGER_E 200
-#endif
-#ifndef HUNGRY_E
-#define HUNGRY_E 150
 #endif
 #ifndef AVOID_E
 #define AVOID_E 300
@@ -79,6 +77,10 @@ typedef struct {
     uint8_t tgtKind;
     int8_t  lastDir;
     int reached;
+    uint16_t foeSeen[MAX_PLAYERS];
+    uint8_t foeX[MAX_PLAYERS], foeY[MAX_PLAYERS];
+    int8_t foeDX[MAX_PLAYERS], foeDY[MAX_PLAYERS];
+    uint8_t foeStill[MAX_PLAYERS];
 } Mem;
 _Static_assert(sizeof(Mem) <= 1024u*1024u, "per-game memory limit");
 
@@ -92,6 +94,13 @@ static int mini(int a, int b) { return a < b ? a : b; }
 static int axis_distance(int a, int b) {
     int delta = absi(wrp(a) - b);
     return mini(delta, NM - delta);
+}
+
+static int signed_delta(int a, int b) {
+    int d = a - b;
+    if (d > NM/2) d -= NM;
+    if (d < -NM/2) d += NM;
+    return d;
 }
 
 static unsigned rnd(unsigned *s) {
@@ -218,6 +227,8 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
 
     const int E = s->energy, round = s->round;
     const int x = s->x, y = s->y;
+    /* Never advertise a stale target following an emergency action. */
+    m->tgtKind = 0;
 
     {
         int expect = (int)m->prevE - (int)m->prevCost + (int)m->prevGain;
@@ -263,6 +274,19 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
     for (int i = 0; i < s->player_count; i++) {
         const VisiblePlayer *p = &s->players[i];
         int d = absi(p->dx) + absi(p->dy);
+        int id = p->id, fx = wrp(x + p->dx), fy = wrp(y + p->dy);
+        int mx = 0, my = 0;
+        if (m->foeSeen[id] && m->foeSeen[id] == round - 1) {
+            mx = signed_delta(fx, m->foeX[id]);
+            my = signed_delta(fy, m->foeY[id]);
+            if (mx == 0 && my == 0) m->foeStill[id] = (uint8_t)mini(20, m->foeStill[id]+1);
+            else m->foeStill[id] = 0;
+        } else m->foeStill[id] = 0;
+        m->foeDX[id] = (int8_t)mx;
+        m->foeDY[id] = (int8_t)my;
+        m->foeX[id] = (uint8_t)fx;
+        m->foeY[id] = (uint8_t)fy;
+        m->foeSeen[id] = (uint16_t)round;
         if (d <= 1) { nearIds[nearN++] = (uint8_t)p->id; }
         if (d == 1) {
             adjN++;
@@ -298,14 +322,14 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
             int head = 500 - (E - 6); if (head < 0) head = 0;
             if (g > head) g = head;
 
-            if (s->tiles[p->dy + 7][p->dx + 7].resource_energy <= 0) g /= 2;
+            if (s->tiles[p->dy + 7][p->dx + 7].resource_energy <= 0) {
+                if (m->foeStill[p->id] >= 2) g = 3*g/4;
+                else g /= 2;
+            }
             if (g > atk_gain) { atk_gain = g; atk_target = p->id; }
         }
     }
-    int loss_risk = 3 * E / 10;
-
     int attack = (atk_target >= 0) && (atk_gain >= (E <= 50 ? 25 : 60));
-    (void)loss_risk;
 
     if (E <= 6) {
         action.type = (m->res[y * NM + x] > 0) ? ACT_GATHER : ACT_IDLE;
@@ -353,7 +377,9 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
         int do_gather = 1;
         if (E > 501 - q && E > 200 && scarce && threat_dist > 2 && round < MAX_ROUNDS-1 && s->player_count == 0) do_gather = 0;
         action.type = do_gather ? ACT_GATHER : ACT_IDLE;
-        if (do_gather) m->tgtKind = 1;
+        if (do_gather) {
+            m->tgtKind = 1;
+        }
         goto out;
     }
 
@@ -369,7 +395,7 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
             if (d == 0xFF || d < 1) continue;
             int q = m->res[idx];
             if (q <= 0) continue;
-            if (E <= 2 * d + 1) continue;
+            if (E <= 2 * d + 1 || d > MAX_ROUNDS - round) continue;
             if (d > DMAX) continue;
             if (RESERVE_E > 0 && E < RESERVE_E && d > RESERVE_D) continue;
             int age = round - (int)m->resSeen[idx];
@@ -383,15 +409,19 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
             int gain = mini(q, head);
 
             int cx = idx % NM, cy = idx / NM;
-            int rivals = 0;
-            if (E >= HUNGRY_E) {
-                for (int i = 0; i < s->player_count; i++) {
-                    const VisiblePlayer *p = &s->players[i];
-                    if (axis_distance(x + p->dx, cx) + axis_distance(y + p->dy, cy) < d)
-                        rivals++;
-                }
+            /* Predict an opponent's one-step motion, without treating public claims as facts. */
+            int risk = 0;
+            for (int i=0; i<s->player_count; i++) {
+                const VisiblePlayer *p = &s->players[i];
+                int id = p->id;
+                int curr = axis_distance(x+p->dx, cx)+axis_distance(y+p->dy, cy);
+                int ahead = axis_distance(x+p->dx+m->foeDX[id], cx)+axis_distance(y+p->dy+m->foeDY[id], cy);
+                if (curr == 0) risk += 160;
+                else if (curr < d) risk += (ahead <= curr ? 65 : 28);
+                else if (curr == d && ahead < curr) risk += 35;
+                if (E >= 170 && p->energy_level >= 2 && curr <= 1) risk += 14;
             }
-            int eff = gain / (1 + rivals) - claim_weight(m, cx, cy);
+            int eff = (gain*100)/(100+risk) - mini(5,claim_weight(m,cx,cy));
 
             long surplus = (long)eff - (long)d * DIST_W;
             if (surplus <= 0 && E >= EAGER_E) continue;
