@@ -1,4 +1,4 @@
-/* Independent resource-competition strategy, revision 5. Adaptive resource regimes and two-resource route evaluation.
+/* Independent resource-competition strategy, revision 5G. Independent strategy with coordinated-attack escape guard.
  * Bounded BFS, age-discounted resource memory, observed opponent motion,
  * risk-adjusted resource ranking, threat avoidance, and public broadcasts. */
 #include "bot_api.h"
@@ -86,6 +86,7 @@ typedef struct {
     uint8_t foeX[MAX_PLAYERS], foeY[MAX_PLAYERS];
     int8_t foeDX[MAX_PLAYERS], foeDY[MAX_PLAYERS];
     uint8_t foeStill[MAX_PLAYERS];
+    uint8_t hostile[MAX_PLAYERS];
 } Mem;
 _Static_assert(sizeof(Mem) <= 1024u*1024u, "per-game memory limit");
 
@@ -253,6 +254,14 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
     }
 
 /* Refresh visible tiles, including disappearance of harvested resources. */
+    /* Loss below the known action cost is evidence of external attack. */
+    if (round>1 && E < (int)m->prevE - m->prevCost - 2) {
+        for (int i=0;i<m->nearN;i++) {
+            int id=m->nearIds[i];
+            int inc=m->nearN==1?5:2;
+            m->hostile[id]=(uint8_t)mini(24,m->hostile[id]+inc);
+        }
+    }
     int vres = 0;
     for (int dy = -7; dy <= 7; dy++) {
         for (int dx = -7; dx <= 7; dx++) {
@@ -376,6 +385,42 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
         goto out;
     }
 
+    /* Escape coordinated pressure before the attack phase, if a safer move exists. */
+    if (adjN>0 && E>=20) {
+        int attackers=0, hostile=0, q=m->res[y*NM+x];
+        int danger[5]={0};
+        for(int j=0;j<s->player_count;j++) {
+            const VisiblePlayer *p=&s->players[j];
+            int id=p->id, curr=absi(p->dx)+absi(p->dy);
+            if(p->energy_level<2 && m->hostile[id]<5)continue;
+            if(curr==1){attackers++;if(m->hostile[id]>=5)hostile++;}
+            int weight=8+2*m->hostile[id]+(p->energy_level==3?6:0);
+            for(int d=0;d<5;d++) {
+                int tx=d==4?0:DX4[d], ty=d==4?0:DY4[d];
+                int nd=absi(p->dx-tx)+absi(p->dy-ty);
+                int pd=absi(p->dx+m->foeDX[id]-tx)+absi(p->dy+m->foeDY[id]-ty);
+                if(nd==1) danger[d]+=3*weight;
+                else if(nd==0) danger[d]+=weight;
+                if(pd<=1) danger[d]+=weight;
+                else if(pd==2) danger[d]+=weight/3;
+            }
+        }
+        int trigger=attackers>=2 || hostile>0;
+        int best=-1, bs=100000;
+        if(trigger && (q<25 || attackers>=2 || hostile>0) &&
+           (!attack || atk_gain< E/3+q+8 || attackers>=2)) {
+            for(int d=0;d<4;d++) {
+                if(!move_ok(s,d))continue;
+                int r=s->tiles[7+DY4[d]][7+DX4[d]].resource_energy;
+                int sc=4*danger[d]-mini(30,r);
+                if(sc<bs){bs=sc;best=d;}
+            }
+            if(best>=0 && danger[best]+12<danger[4]) {
+                action.type=ACT_MOVE; action.direction=(Direction)best;
+                m->lastDir=best; goto out;
+            }
+        }
+    }
     if (adjN > 0) {
         if (attack) {
             action.type = ACT_ATTACK;
@@ -453,6 +498,7 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
                 else if (curr < d) risk += (ahead <= curr ? 65 : 28);
                 else if (curr == d && ahead < curr) risk += 35;
                 if (E >= 170 && p->energy_level >= 2 && curr <= 1) risk += 14;
+
             }
             int eff = (gain*100)/(100+risk) - mini(5,claim_weight(m,cx,cy));
 
