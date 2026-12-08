@@ -1,4 +1,4 @@
-/* Independent resource-competition strategy, revision 3.
+/* Independent resource-competition strategy, revision 4. Adaptive resource regimes, observation frontiers and competition sensing.
  * Bounded BFS, age-discounted resource memory, observed opponent motion,
  * risk-adjusted resource ranking, threat avoidance, and public broadcasts. */
 #include "bot_api.h"
@@ -67,6 +67,11 @@ typedef struct {
     uint8_t  nearIds[16]; uint8_t nearN;
 
     uint16_t densEMA;
+    uint32_t exposure, spawns;
+    uint16_t explored;
+    uint16_t opponent_mask;
+    uint8_t opponent_count;
+    uint8_t initial_count;
 
     uint8_t claimX[16], claimY[16], claimW[16], claimN;
     int8_t  cred[16];
@@ -255,6 +260,13 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
             const Tile *t = &s->tiles[dy + 7][dx + 7];
             m->wall[idx] = t->wall ? 1 : 0;
             int r = t->wall ? 0 : t->resource_energy;
+            if (!m->visited[idx]) {
+                m->explored++;
+
+            } else if (m->visited[idx]==round-1 && !t->wall && !m->res[idx]) {
+                m->exposure++;
+                if (r>0) m->spawns++;
+            }
             if (r < 0) r = 0;
             if (r > 255) r = 255;
             if (r > 0) vres++;
@@ -265,6 +277,22 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
     }
     m->densEMA = (uint16_t)(m->densEMA * 15 / 16 + vres);
     int scarce = m->densEMA < DENS_SCARCE;
+    if (round==1) m->initial_count=(uint8_t)vres;
+    /* Infer regeneration only from consecutive, directly observed empty cells. */
+    int finite = !m->spawns && (m->exposure>=11000 ||
+                     (m->initial_count<=3 && round<=60));
+    /* Observed distinct players proxy for competition; no hidden state is used. */
+    for (int j=0;j<s->player_count;j++) {
+        unsigned bit=1u<<s->players[j].id;
+        if (!(m->opponent_mask&bit)) {
+            m->opponent_mask=(uint16_t)(m->opponent_mask|bit);
+            m->opponent_count++;
+        }
+    }
+    int crowded=m->opponent_count>=4;
+    int poor = finite || (m->densEMA<40 && m->exposure>=6000 &&
+                         m->spawns*6000u<m->exposure);
+    if (crowded && finite) { poor=0; finite=0; }
 
     int adjN = 0, nearN = 0;
     uint8_t nearIds[16];
@@ -330,6 +358,9 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
         }
     }
     int attack = (atk_target >= 0) && (atk_gain >= (E <= 50 ? 25 : 60));
+    if (finite && E<130 && atk_target>=0 &&
+        m->foeStill[atk_target]>=2 && atk_gain>=12 &&
+        atk_gain-5>m->res[y*NM+x]) attack=1;
 
     if (E <= 6) {
         action.type = (m->res[y * NM + x] > 0) ? ACT_GATHER : ACT_IDLE;
@@ -424,6 +455,7 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
             int eff = (gain*100)/(100+risk) - mini(5,claim_weight(m,cx,cy));
 
             long surplus = (long)eff - (long)d * DIST_W;
+            if (poor && eff<=d && E>=15) continue;
             if (surplus <= 0 && E >= EAGER_E) continue;
             int v = (int)(surplus * 1000 / (d + 1));
             if (best < 0 || v > bestv) { bestv = v; best = idx; }
@@ -443,6 +475,51 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
         }
     }
 
+    if (round>=MAX_ROUNDS-2) goto out;
+    /* Sparse maps: choose a reachable observation frontier, not a blind walk. */
+    if (poor && m->densEMA<EXH_DENS) {
+        if (E<=10 || (finite && m->explored>=C)) goto out;
+        if (E>=MAX_ROUNDS-round+1) goto out;
+        uint16_t prefix[NM+15][NM+15] = {{0}};
+        for (int yy=0; yy<NM+14; yy++) {
+            unsigned row=0;
+            for (int xx=0; xx<NM+14; xx++) {
+                int k=wrp(yy-7)*NM+wrp(xx-7);
+                row += m->visited[k]==0;
+                prefix[yy+1][xx+1]=(uint16_t)(prefix[yy][xx+1]+row);
+            }
+        }
+        int best=-1, bestscore=0;
+        int limit=mini(12,(E-5)/2);
+        limit=mini(limit,MAX_ROUNDS-round-1);
+        for (int i=1;i<m->reached;i++) {
+            int k=m->queue[i], d=m->dist[k];
+            if (d>limit) break;
+            int cx=k%NM, cy=k/NM;
+            int unseen=prefix[cy+15][cx+15]-prefix[cy][cx+15]
+                      -prefix[cy+15][cx]+prefix[cy][cx];
+            if (unseen<3) continue;
+            int sc=100*unseen/(d+1);
+            if (m->lastDir>=0) {
+                int rx=signed_delta(cx,x), ry=signed_delta(cy,y);
+                sc+=3*(rx*DX4[m->lastDir]+ry*DY4[m->lastDir]);
+            }
+            for (int j=0;j<s->player_count;j++) {
+                const VisiblePlayer *p=&s->players[j];
+                int ad=axis_distance(x+p->dx,cx)+axis_distance(y+p->dy,cy);
+                if (ad<=2 && p->energy_level>=2) sc-=100;
+            }
+            if(sc>bestscore){bestscore=sc;best=k;}
+        }
+        if (best>=0) {
+            int dir=step_toward(m,best,x,y);
+            if (dir>=0) {
+                action.type=ACT_MOVE; action.direction=(Direction)dir;
+                m->lastDir=dir; m->tgtKind=2; goto out;
+            }
+        }
+        if (finite || E<EXH_E) goto out;
+    }
     if (E < EXH_E && m->densEMA < EXH_DENS
         && (NM <= 60 || round > 20 || E < 35)) {
         action.type = ACT_IDLE;
