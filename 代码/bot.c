@@ -1,16 +1,13 @@
-/* Optimized GPT strategy. Compatible with 60x60 and 200x200 public APIs.
- * Original resource-memory strategy retained; no hidden information.
- * Public course protocol only; no prearranged alliance.
- * Independent self-interested play. */
+/* Resource competition bot: local observations only; public broadcasts only.
+ * BFS navigation, energy-aware resource ranking, threat avoidance and per-game memory. */
 #include "bot_api.h"
 #include <stdlib.h>
 #include <string.h>
 
-#define NM MAP_SIZE          /* ����߳����¹��� 60���ɹ��� 200 */
-#define V  VIEW_SIZE         /* ��Ұ�߳���15 */
+#define NM MAP_SIZE
+#define V  VIEW_SIZE
 #define C  (NM * NM)
 
-/* ---------------- v2 �㲥Э�飨�԰�����������ٷ� helper ������ ---------------- */
 #define BC_VER 2
 #define BC_RESOURCE_TARGET 1
 #define BC_THREAT 2
@@ -19,67 +16,67 @@
 
 _Static_assert(C <= 65535, "map must fit in queue");
 
-/* ---------------- �ɵ����� ---------------- */
 #ifndef DIST_W
-#define DIST_W 2      /* �����ڡ���ӯ�ࡱ���Ȩ�� */
+#define DIST_W 2
 #endif
 #ifndef EAGER_E
-#define EAGER_E 200   /* �������ڴ�ֵ���Կ�����ԴҲȥ�� */
+#define EAGER_E 200
 #endif
 #ifndef HUNGRY_E
-#define HUNGRY_E 150  /* �������ڴ�ֵ����������/�㲥��������Դ */
+#define HUNGRY_E 150
 #endif
 #ifndef AVOID_E
-#define AVOID_E 300   /* �������ڴ�ֵ���������ߵ������Ա� */
+#define AVOID_E 300
 #endif
 #ifndef IDLE_LOW
-#define IDLE_LOW 30   /* ������ҿ�������Դ������ʡһ�뿪�� */
+#define IDLE_LOW 30
 #endif
 #ifndef STARVE_E
-#define STARVE_E 50   /* �������ڴ�ֵ�����Թ㲥������ֻ���������� */
+#define STARVE_E 50
 #endif
 #ifndef DENS_SCARCE
-#define DENS_SCARCE 48   /* densEMA ���ڴ� �� ��Դϡȱ������/�ľ��� */
+#define DENS_SCARCE 48
 #endif
 #ifndef EXH_DENS
 #ifndef EXH_E
-#define EXH_E 150      /* ��������ֵ���ľ������������ںܵ� */
+#define EXH_E 150
 #endif
-#define EXH_DENS 40    /* densEMA ���ڴ� => ����ƶ�(�ľ�)��ûĿ��ͷ���������̽�� */
+#define EXH_DENS 40
 #endif
 #ifndef DMAX
-#define DMAX 99          /* ֻ���Ǿ��� <= DMAX ��Ŀ�꣨�������ܻ��Ͽ������� */
+#define DMAX 99
 #endif
 #ifndef RESERVE_E
-#define RESERVE_E 0      /* ���ڴ��������뱣��ģʽ��0 = �رգ� */
+#define RESERVE_E 0
 #endif
 #ifndef RESERVE_D
-#define RESERVE_D 2      /* ����ģʽ��ֻ���� d<=��ֵ����Դ */
+#define RESERVE_D 2
 #endif
 
+/* Persistent memory belongs exclusively to the current game. */
 typedef struct {
     uint32_t rng;
 
-    uint8_t  wall[C];      /* 0 ��ͨ�� / 1 ǽ / 2 δ֪������ͨ�д����� */
-    uint8_t  res[C];       /* �ϴο�������Դ�� */
-    uint16_t resSeen[C];   /* �ϴο�����Դ�Ļغ� */
-    uint16_t visited[C];   /* �ϴν�����Ұ�Ļغϣ�0 = ��û���� */
+    uint8_t  wall[C];
+    uint8_t  res[C];
+    uint16_t resSeen[C];
+    uint16_t visited[C];
 
-    uint8_t  dist[C];      /* BFS ���볡��0xFF δ���� */
+    uint8_t  dist[C];
     uint16_t queue[C];
 
     uint16_t prevE, prevCost, prevGain;
-    uint8_t  nearIds[16]; uint8_t nearN;   /* �ϻغ������ң�����/ͬ�񣩵��� */
+    uint8_t  nearIds[16]; uint8_t nearN;
 
-    uint16_t densEMA;      /* ��Ұ��Դ�� ��16 �Ļ���ƽ�� */
+    uint16_t densEMA;
 
-    uint8_t claimX[16], claimY[16], claimW[16], claimN;  /* ���غ϶����Ĺ㲥Ŀ�� */
-    int8_t  cred[16];      /* ����ÿϯλ���Ŷȣ�Խ��Խ���ţ� */
-    uint8_t raidScore[16]; /* �����ҵ��� */
+    uint8_t claimX[16], claimY[16], claimW[16], claimN;
+    int8_t  cred[16];
+    uint8_t raidScore[16];
 
-    uint8_t tgtX, tgtY;    /* ��ǰĿ�꣨���ڹ㲥 + ������ */
+    uint8_t tgtX, tgtY;
     uint16_t tgtUntil;
-    uint8_t tgtKind;       /* 0 �� / 1 ��Դ / 2 ̽�� */
+    uint8_t tgtKind;
     int8_t  lastDir;
     int reached;
 } Mem;
@@ -107,7 +104,6 @@ static unsigned hash32(unsigned v) {
     return v ^ (v >> 16);
 }
 
-/* ---------------- v2 �㲥��� / ��� ---------------- */
 static int bc_unpack(uint32_t raw, int *type, int *recipient, int *x, int *y) {
     if (raw == 0) return 0;
     if (((raw >> 28) & 0xF) != BC_VER) return 0;
@@ -116,10 +112,10 @@ static int bc_unpack(uint32_t raw, int *type, int *recipient, int *x, int *y) {
     *x = (int)((raw >> 8) & 0xFF);
     *y = (int)(raw & 0xFF);
     if (*x < 0 || *x >= NM || *y < 0 || *y >= NM) return 0;
-    return 1;    
+    return 1;
 }
 
-/* ---------------- ȫͼ�н� BFS ---------------- */
+/* Bounded breadth-first search over the toroidal map. */
 static void bfs(Mem *m, int sx, int sy) {
     memset(m->dist, 0xFF, sizeof(m->dist));
     int cap = mini(NM, 24);
@@ -144,7 +140,7 @@ static void bfs(Mem *m, int sx, int sy) {
     m->reached = t;
 }
 
-/* �ؾ��볡�½����� tgt �߳��ĵ�һ������ */
+/* Recover a legal cardinal step from the distance field. */
 static int step_toward(const Mem *m, int tgt, int sx, int sy) {
     if (tgt < 0 || tgt >= C) return -1;
     if (m->dist[tgt] == 0xFF || m->dist[tgt] < 1) return -1;
@@ -179,7 +175,6 @@ static int move_ok(const WorldState *s, int d) {
 
 static int cost_of(int t) { static const int c[5] = {1, 2, 1, 6, 1}; return c[t]; }
 
-/* �㲥���Ҵ���ȥ/�ɼ���� */
 static void add_claim(Mem *m, int x, int y, int w) {
     if (m->claimN < 16) {
         m->claimX[m->claimN] = (uint8_t)x;
@@ -203,7 +198,6 @@ static void remember(Mem *m, int E, int cost, int gain, int nearN, const uint8_t
     if (nearN > 0) memcpy(m->nearIds, nearIds, nearN);
 }
 
-/* ============================ ������ ============================ */
 Action execute_strategy(const WorldState *s, void **user_memory) {
     Action action = idle_action();
     if (!s || !user_memory) return action;
@@ -225,7 +219,6 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
     const int E = s->energy, round = s->round;
     const int x = s->x, y = s->y;
 
-    /* ---------- 1. �����ϻغϱ��Ӷ� / ������ ---------- */
     {
         int expect = (int)m->prevE - (int)m->prevCost + (int)m->prevGain;
         if (expect > 500) expect = 500;
@@ -243,7 +236,7 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
         }
     }
 
-    /* ---------- 2. ��֪д�� + �����ƶ� ---------- */
+/* Refresh visible tiles, including disappearance of harvested resources. */
     int vres = 0;
     for (int dy = -7; dy <= 7; dy++) {
         for (int dx = -7; dx <= 7; dx++) {
@@ -262,10 +255,9 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
     m->densEMA = (uint16_t)(m->densEMA * 15 / 16 + vres);
     int scarce = m->densEMA < DENS_SCARCE;
 
-    /* ---------- 3. ʶ����Ѽ�������в ---------- */
     int adjN = 0, nearN = 0;
     uint8_t nearIds[16];
-    int threat_dist = 99, tdx = 0, tdy = 0;
+    int threat_dist = 99;
     int rich_adj = 0;
 
     for (int i = 0; i < s->player_count; i++) {
@@ -277,11 +269,10 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
             if (p->energy_level >= 2) rich_adj = 1;
         }
         if (p->energy_level >= 2 && d < threat_dist) {
-            threat_dist = d; tdx = p->dx; tdy = p->dy;
+            threat_dist = d;
         }
     }
 
-    /* ---------- 4. ���㲥��ֻ�����źţ�����ʱ������ԣ� ---------- */
     m->claimN = 0;
     if (E > STARVE_E) {
         for (int i = 0; i < s->player_count; i++) {
@@ -289,15 +280,13 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
             int type, rcpt, bx, by;
             if (!bc_unpack(p->last_broadcast, &type, &rcpt, &bx, &by)) continue;
             if (rcpt != BC_ALL && rcpt != s->self_id) continue;
-            int w = 1 + m->cred[p->id] / 4;      /* Խ���ţ��õ�Խ�� */
+            int w = 1 + m->cred[p->id] / 4;
             if (type == BC_RESOURCE_TARGET) add_claim(m, bx, by, w);
-            /* HINT ֻ��Ŀ��ȷʵ���ܾ�û������ʱ������һ������ѡ�ǽ� res */
-            /* ���ѿ�α�����Դ��ʾд����ʵ�۲���䡣 */
-            /* THREAT�����ǣ���α�죬�Ҷ��Լ����ã� */
+
         }
     }
 
-    /* ---------- 5. ������ֵ�������Ŵ� ---------- */
+/* Estimate expected loot, accounting for movement of the target. */
     int atk_target = -1, atk_gain = 0;
     if (E > 6 && round > 1) {
         for (int i = 0; i < s->player_count; i++) {
@@ -308,21 +297,16 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
             int g = 3 * estB / 10;
             int head = 500 - (E - 6); if (head < 0) head = 0;
             if (g > head) g = head;
-            /* Ŀ��վ����Դ�ϴ���ʻ�ɼ���������������ܵ� �� �۰� */
+
             if (s->tiles[p->dy + 7][p->dx + 7].resource_energy <= 0) g /= 2;
             if (g > atk_gain) { atk_gain = g; atk_target = p->id; }
         }
     }
     int loss_risk = 3 * E / 10;
-    /* v3: ֻ��"����"��Ԥ���ɵ� >= 60 ��������Ŀ��Լ 200+ ������ʱ�Ž�����
-     * ��ֵ���� 45 ��Ƶ�����·�����ʵ�� robbed 29 -> 377����ֱ�ӱ��̣�
-     * �ᵽ 60 �� avgS +39 �غϡ�sdA -31%����Ϊ����"����"�ṩ�˱��������� */
+
     int attack = (atk_target >= 0) && (atk_gain >= (E <= 50 ? 25 : 60));
     (void)loss_risk;
 
-    /* ---------- 6. �ٲ� ---------- */
-
-    /* P0 ���� */
     if (E <= 6) {
         action.type = (m->res[y * NM + x] > 0) ? ACT_GATHER : ACT_IDLE;
         if (E >= 4 && action.type == ACT_IDLE) {
@@ -337,18 +321,22 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
         goto out;
     }
 
-    /* P1 �������� or �� */
     if (adjN > 0) {
         if (attack) {
             action.type = ACT_ATTACK;
             action.target_id = atk_target;
             goto out;
         }
-        if (E >= AVOID_E && rich_adj) {
+        if (E >= 170 && rich_adj) {
             int bd = -1, bdist = -1;
             for (int dd = 0; dd < 4; dd++) {
                 if (!move_ok(s, dd)) continue;
-                int nd = absi(tdx - DX4[dd]) + absi(tdy - DY4[dd]);
+                int nd = 99;
+                    for (int j=0;j<s->player_count;j++) {
+                        const VisiblePlayer *p=&s->players[j];
+                        if (p->energy_level < 2) continue;
+                        nd=mini(nd,absi(p->dx-DX4[dd])+absi(p->dy-DY4[dd]));
+                    }
                 if (nd > bdist) { bdist = nd; bd = dd; }
             }
             if (bd >= 0 && bdist >= 2) {
@@ -360,17 +348,16 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
         }
     }
 
-    /* P2 ��������Դ���ɼ� / �ȵ�һ�� */
     if (m->res[y * NM + x] > 0) {
         int q = m->res[y * NM + x];
         int do_gather = 1;
-        if (E > 501 - q && E > 200 && scarce && threat_dist > 2 && round < MAX_ROUNDS-1) do_gather = 0;
+        if (E > 501 - q && E > 200 && scarce && threat_dist > 2 && round < MAX_ROUNDS-1 && s->player_count == 0) do_gather = 0;
         action.type = do_gather ? ACT_GATHER : ACT_IDLE;
-        if (do_gather) m->tgtKind = 1;   /* �㲥�����ڲɼ����� */
+        if (do_gather) m->tgtKind = 1;
         goto out;
     }
 
-    /* P3/P4 ȫͼ BFS + ѡ�� */
+/* Rank reachable resources by expected energy gain per unit of travel. */
     bfs(m, x, y);
     m->tgtKind = 0;
 
@@ -383,8 +370,8 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
             int q = m->res[idx];
             if (q <= 0) continue;
             if (E <= 2 * d + 1) continue;
-            if (d > DMAX) continue;                              /* ��Ϊ�˱�����̫Զ */
-            if (RESERVE_E > 0 && E < RESERVE_E && d > RESERVE_D) continue;  /* ����������ֻ�Խ��� */
+            if (d > DMAX) continue;
+            if (RESERVE_E > 0 && E < RESERVE_E && d > RESERVE_D) continue;
             int age = round - (int)m->resSeen[idx];
             if (age < 0) age = 0;
             if (age > 250) continue;
@@ -426,14 +413,12 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
         }
     }
 
-    /* P4.5 ����ƶ񤣨�ľ���������û��Ŀ��ͷ������ƶ� -2/�غϣ�����ֻ -1��
-     * ʵ���ܰѺľ������Ĵ��� 76 �غ����� ~100��ʤ�� 8.3% -> 50%���� */
-    if (E < EXH_E && m->densEMA < EXH_DENS && (NM <= 60 || round > 20 || E < 35)) {
+    if (E < EXH_E && m->densEMA < EXH_DENS
+        && (NM <= 60 || round > 20 || E < 35)) {
         action.type = ACT_IDLE;
         goto out;
     }
 
-    /* P5 ̽������������ġ�û��������ȫͼ�����˲Ű������ûȥ���� */
     {
         int best = -1, bestd = 1 << 30;
         for (int kidx = 0; kidx < (NM <= 60 ? C : m->reached); ++kidx) {
@@ -477,7 +462,6 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
         }
     }
 
-    /* P6 ���� */
     if (E < IDLE_LOW) {
         action.type = ACT_IDLE;
         goto out;
@@ -499,6 +483,7 @@ Action execute_strategy(const WorldState *s, void **user_memory) {
         action.type = ACT_IDLE;
     }
 
+/* Broadcast only through the course protocol. */
 out:
     action.broadcast = 0;
     if (action.type == ACT_MOVE && m->tgtKind == 1)
@@ -506,7 +491,6 @@ out:
     else if (action.type == ACT_GATHER)
         action.broadcast = pack_broadcast(MSG_RESOURCE_TARGET, BROADCAST_ALL, x, y);
 
-    /* ---------- 8. ���ˣ����»غϹ��� ---------- */
     {
         int gain = (action.type == ACT_GATHER) ? (int)m->res[y * NM + x] : 0;
         int cost = cost_of((int)action.type);
